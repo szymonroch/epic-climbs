@@ -1,0 +1,1222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>EpicClimbs — Road Cycling Climb Finder</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #f5f5f5;
+    --panel: rgba(255, 255, 255, 0.94);
+    --border: rgba(0,0,0,0.1);
+    --text: #333;
+    --text-muted: #777;
+    --accent: #e8420c;
+    --accent-hover: #ff5722;
+    --btn-bg: rgba(0,0,0,0.05);
+    --btn-hover: rgba(0,0,0,0.1);
+    --radius: 12px;
+    --heading: #111;
+    --cat-hc: #8b00cc;
+    --cat-1: #cc0000;
+    --cat-2: #d46200;
+    --cat-3: #b8960a;
+    --cat-4: #1b7a24;
+    --selected: #00e5ff;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #map {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    top: 0; left: 0;
+    z-index: 1;
+  }
+
+  /* Light tile layer — desaturate so climb colors dominate */
+  .leaflet-tile-pane {
+    filter: saturate(0.3) brightness(1.05);
+  }
+  .leaflet-control-attribution { font-size: 10px !important; opacity: 0.5; }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important;
+    color: var(--text) !important;
+    border-color: var(--border) !important;
+  }
+
+  /* ── Floating panel ── */
+  #panel {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1000;
+    background: var(--panel);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    width: 280px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.12);
+    transition: transform 0.3s ease;
+  }
+
+  #panel.collapsed {
+    transform: translateX(calc(100% + 20px));
+  }
+
+  #toggle-panel {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1001;
+    background: var(--panel);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    width: 44px;
+    height: 44px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--text);
+    font-size: 20px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+  }
+
+  #panel.collapsed ~ #toggle-panel { display: flex; }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  .panel-title {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    color: var(--heading);
+  }
+
+  .panel-title span { color: var(--accent); }
+
+  #close-panel {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 22px;
+    cursor: pointer;
+    padding: 4px;
+    line-height: 1;
+  }
+
+  /* ── Buttons ── */
+  .btn {
+    width: 100%;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:active { transform: scale(0.97); }
+  .btn-primary:disabled {
+    background: rgba(232,66,12,0.35);
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .btn-secondary {
+    background: var(--btn-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-secondary:hover { background: var(--btn-hover); }
+  .btn-secondary:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  /* ── Sections ── */
+  .section {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+
+  /* ── Sliders ── */
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .slider-row:last-child { margin-bottom: 0; }
+
+  .slider-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    min-width: 52px;
+  }
+
+  .slider-row input[type="range"] {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    background: rgba(0,0,0,0.1);
+    border-radius: 3px;
+    outline: none;
+  }
+
+  .slider-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid var(--panel);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  }
+
+  .slider-row input[type="range"]::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid var(--panel);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  }
+
+  .slider-value {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent);
+    min-width: 42px;
+    text-align: right;
+  }
+
+  /* ── Category filter pills ── */
+  .cat-filters {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .cat-pill {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 4px 10px;
+    border-radius: 14px;
+    border: 2px solid;
+    transition: opacity 0.2s;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .cat-pill input { display: none; }
+  .cat-pill.off { opacity: 0.25; }
+  .cat-pill[data-cat="HC"] { border-color: var(--cat-hc); color: var(--cat-hc); }
+  .cat-pill[data-cat="1"]  { border-color: var(--cat-1); color: var(--cat-1); }
+  .cat-pill[data-cat="2"]  { border-color: var(--cat-2); color: var(--cat-2); }
+  .cat-pill[data-cat="3"]  { border-color: var(--cat-3); color: var(--cat-3); }
+  .cat-pill[data-cat="4"]  { border-color: var(--cat-4); color: var(--cat-4); }
+
+  /* ── Legend ── */
+  .legend {
+    display: flex;
+    gap: 12px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+
+  /* ── Stat boxes ── */
+  .stats {
+    display: flex;
+    gap: 12px;
+    margin-top: 10px;
+  }
+
+  .stat-box {
+    flex: 1;
+    background: var(--btn-bg);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+  }
+
+  .stat-num {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--heading);
+  }
+
+  .stat-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-top: 2px;
+  }
+
+  /* ── Export buttons ── */
+  .export-btns {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .export-btns .btn { flex: 1; font-size: 12px; padding: 10px 8px; }
+
+  /* ── Loading overlay ── */
+  #loading {
+    display: none;
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(255,255,255,0.6);
+    z-index: 2000;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 16px;
+  }
+  #loading.active { display: flex; }
+
+  .spinner {
+    width: 48px;
+    height: 48px;
+    border: 4px solid rgba(0,0,0,0.1);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .loading-text {
+    color: var(--heading);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  /* ── Popup ── */
+  .leaflet-popup-content-wrapper {
+    background: var(--panel) !important;
+    color: var(--text) !important;
+    border-radius: 10px !important;
+    border: 1px solid var(--border) !important;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.15) !important;
+  }
+  .leaflet-popup-tip { background: var(--panel) !important; }
+  .leaflet-popup-content { margin: 12px 16px !important; font-size: 13px; line-height: 1.5; }
+
+  .popup-name { font-weight: 700; font-size: 14px; color: var(--heading); display: flex; align-items: center; gap: 8px; }
+  .popup-badge {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.3px;
+    flex-shrink: 0;
+  }
+  .popup-stats {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px;
+    margin-top: 6px; font-size: 12px;
+  }
+  .popup-stat-label { color: var(--text-muted); }
+  .popup-stat-value { font-weight: 700; color: var(--heading); }
+  .popup-chart { width: 100%; height: 70px; margin-top: 8px; border-radius: 6px; overflow: hidden; background: rgba(0,0,0,0.03); }
+  .popup-action {
+    margin-top: 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .popup-actions {
+    display: flex; gap: 6px; margin-top: 8px;
+  }
+  .popup-actions .btn {
+    flex: 1; padding: 7px 6px; font-size: 11px;
+  }
+
+  /* ── Toast ── */
+  #toast {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    z-index: 2000;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 20px;
+    font-size: 13px;
+    color: var(--text);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.12);
+    transition: transform 0.3s ease;
+    pointer-events: none;
+    max-width: 90vw;
+    text-align: center;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* ── Buy Me a Coffee ── */
+  #bmc-btn {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    z-index: 1000;
+    background: #FFDD00;
+    color: #000;
+    border: none;
+    border-radius: 24px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.3s ease;
+    overflow: hidden;
+    max-width: 44px;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+  #bmc-btn:hover { max-width: 200px; padding: 8px 16px; }
+  #bmc-btn svg { min-width: 20px; width: 20px; height: 20px; }
+  #bmc-btn span { opacity: 0; transition: opacity 0.2s ease 0.1s; }
+  #bmc-btn:hover span { opacity: 1; }
+
+  /* ── Mobile ── */
+  @media (max-width: 480px) {
+    #panel {
+      width: calc(100% - 24px);
+      top: auto;
+      bottom: 12px;
+      right: 12px;
+      left: 12px;
+      max-height: 55vh;
+      border-radius: 16px;
+    }
+    #panel.collapsed { transform: translateY(calc(100% + 20px)); }
+    #toggle-panel {
+      top: auto;
+      bottom: 12px;
+      right: 12px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div class="panel-header">
+    <div class="panel-title">Epic<span>Climbs</span></div>
+    <button id="close-panel" title="Minimize panel">&times;</button>
+  </div>
+
+  <button class="btn btn-primary" id="btn-find" onclick="findClimbs()">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+    Find Climbs
+  </button>
+
+  <div class="section">
+    <div class="section-label">Filters</div>
+    <div class="slider-row">
+      <div class="slider-label">Gain</div>
+      <input type="range" id="filter-gain" min="0" max="1500" step="10" value="50" oninput="updateFilters()">
+      <div class="slider-value" id="gain-val">50m</div>
+    </div>
+    <div class="slider-row">
+      <div class="slider-label">Gradient</div>
+      <input type="range" id="filter-grad" min="0" max="15" step="0.5" value="2" oninput="updateFilters()">
+      <div class="slider-value" id="grad-val">2.0%</div>
+    </div>
+    <div class="slider-row">
+      <div class="slider-label">Length</div>
+      <input type="range" id="filter-len" min="0" max="25" step="0.5" value="0.5" oninput="updateFilters()">
+      <div class="slider-value" id="len-val">0.5km</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Categories</div>
+    <div class="cat-filters">
+      <label class="cat-pill" data-cat="HC" onclick="toggleCat(this)"><input type="checkbox" checked>HC</label>
+      <label class="cat-pill" data-cat="1" onclick="toggleCat(this)"><input type="checkbox" checked>Cat 1</label>
+      <label class="cat-pill" data-cat="2" onclick="toggleCat(this)"><input type="checkbox" checked>Cat 2</label>
+      <label class="cat-pill" data-cat="3" onclick="toggleCat(this)"><input type="checkbox" checked>Cat 3</label>
+      <label class="cat-pill" data-cat="4" onclick="toggleCat(this)"><input type="checkbox" checked>Cat 4</label>
+    </div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cat-4)"></div> Cat 4</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cat-3)"></div> Cat 3</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cat-2)"></div> Cat 2</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cat-1)"></div> Cat 1</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cat-hc)"></div> HC</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Results</div>
+    <div class="stats">
+      <div class="stat-box">
+        <div class="stat-num" id="stat-found">0</div>
+        <div class="stat-label">Found</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="stat-displayed">0</div>
+        <div class="stat-label">Visible</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="stat-selected">0</div>
+        <div class="stat-label">Selected</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Export Selected</div>
+    <div class="export-btns">
+      <button class="btn btn-secondary" id="btn-gmaps" disabled onclick="exportGoogleMaps()">Google Maps</button>
+      <button class="btn btn-secondary" id="btn-amaps" disabled onclick="exportAppleMaps()">Apple Maps</button>
+    </div>
+    <button class="btn btn-secondary" style="margin-top:8px" id="btn-clear" disabled onclick="clearSelection()">Clear Selection</button>
+  </div>
+</div>
+
+<div id="toggle-panel" onclick="togglePanel()">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+</div>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <div class="loading-text" id="loading-text">Searching for climbs...</div>
+</div>
+
+<div id="toast"></div>
+
+<!-- Buy Me a Coffee -->
+<a id="bmc-btn" href="https://buymeacoffee.com/REPLACE_WITH_YOUR_URL" target="_blank" rel="noopener">
+  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.216 6.415l-.132-.666c-.119-.598-.388-1.163-1.001-1.379-.197-.069-.42-.098-.57-.241-.152-.143-.196-.366-.231-.572-.065-.378-.125-.756-.192-1.133-.057-.325-.102-.69-.25-.987-.195-.4-.597-.634-.996-.788a5.723 5.723 0 00-.626-.194c-1-.263-2.05-.36-3.077-.416a25.834 25.834 0 00-3.7.062c-.915.083-1.88.184-2.75.5-.318.116-.646.256-.888.501-.297.302-.393.77-.177 1.146.154.267.415.456.692.58.36.162.737.284 1.123.366 1.075.238 2.189.331 3.287.37 1.218.05 2.437.01 3.65-.118.299-.033.598-.073.896-.119.352-.054.578-.513.474-.834-.124-.383-.457-.531-.834-.473-.466.074-.96.108-1.382.146-1.177.08-2.358.082-3.536.006a22.228 22.228 0 01-1.157-.107l.003-.042c1.566-.148 3.15-.163 4.715-.023.468.042.936.105 1.399.184.159.027.326.076.44.207.168.19.128.503-.032.674-.18.194-.434.26-.678.296a27.26 27.26 0 01-4.408.233c-1.636-.058-3.263-.244-4.856-.632-.276-.067-.576-.168-.748-.398-.222-.295-.073-.728.183-.942.192-.16.447-.222.685-.275a16.27 16.27 0 011.328-.218c.087-.012.18-.006.258-.06.09-.062.12-.176.048-.258-.087-.098-.233-.098-.347-.066a16.986 16.986 0 00-2.82.774c-.282.117-.568.263-.744.514-.202.289-.168.7.053.967.262.322.676.461 1.07.554a16.6 16.6 0 002.577.44c1.677.146 3.37.126 5.04-.107.49-.068.976-.162 1.454-.28.362-.09.744-.227.96-.55.262-.393.08-.946-.317-1.128a4.27 4.27 0 00-.654-.21 18.99 18.99 0 00-3.58-.386c-1.205-.022-2.41.045-3.607.193-.175.022-.352.048-.52.088v-.046c.006-.093.048-.18.105-.254.09-.117.228-.186.37-.233.37-.122.77-.178 1.157-.223a25.15 25.15 0 013.503-.065c.98.053 1.97.16 2.907.42.16.044.322.1.453.2.123.094.2.235.199.39 0 .14-.063.275-.157.377-.183.2-.441.3-.7.363-.694.164-1.418.198-2.13.196-1.265-.003-2.528-.1-3.775-.3a.48.48 0 00-.542.374c-.06.276.128.543.407.604 1.299.283 2.628.413 3.958.436.564.009 1.131-.012 1.69-.073.417-.046.847-.123 1.202-.355.387-.254.534-.742.354-1.155-.181-.415-.578-.645-.985-.768-.796-.24-1.636-.348-2.467-.408a27.648 27.648 0 00-4.476.058c-.507.053-1.016.123-1.512.234v-.065c.023-.09.08-.166.15-.224.215-.178.498-.25.766-.3a20.28 20.28 0 012.626-.275c.87-.044 1.745-.025 2.612.063.493.05.985.123 1.468.228.158.034.318.076.456.166.126.082.208.214.183.37-.03.183-.21.303-.383.35-.468.128-.967.14-1.45.116-1.268-.062-2.527-.262-3.765-.548a.483.483 0 00-.575.345.484.484 0 00.345.575c1.3.3 2.622.518 3.955.59.525.028 1.054.022 1.575-.044.328-.042.663-.118.948-.286.345-.204.523-.588.436-.977zm-6.282 9.455c-.182.03-.364.058-.546.08-1.257.147-2.53.123-3.782-.065a15.086 15.086 0 01-1.93-.385l-.023-.006v4.053c0 .457.384.842.841.842h5.648a.843.843 0 00.842-.842v-4.035c-.34.082-.684.151-1.05.207v.15z"/></svg>
+  <span>Buy me a coffee</span>
+</a>
+
+<script>
+// ============ STATE ============
+let map, climbsPane;
+let allClimbs = [];      // full climb data
+let climbEntries = [];   // { layer, data } — mirrors CurvyRoads structure
+let selectedClimbs = []; // references to selected entries
+let isFetching = false;
+
+// ============ MAP INIT ============
+function initMap(lat, lng) {
+  map = L.map('map', {
+    center: [lat, lng],
+    zoom: 12,
+    zoomControl: true,
+    attributionControl: true,
+    preferCanvas: false
+  });
+
+  // Custom pane for climb overlays — z-index 650 above tiles
+  climbsPane = map.createPane('climbsPane');
+  climbsPane.style.zIndex = 650;
+  climbsPane.style.pointerEvents = 'auto';
+
+  // CartoDB light tiles — same as CurvyRoads
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://openstreetmap.org">OSM</a> &copy; <a href="https://carto.com/">CARTO</a>',
+    maxZoom: 20,
+    subdomains: 'abcd'
+  }).addTo(map);
+}
+
+// Geolocate — fallback to Col du Galibier
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(
+    pos => initMap(pos.coords.latitude, pos.coords.longitude),
+    () => { initMap(45.064, 6.408); showToast('Location unavailable — showing Col du Galibier area'); }
+  );
+} else {
+  initMap(45.064, 6.408);
+  showToast('Geolocation not supported — showing Col du Galibier area');
+}
+
+// ============ HAVERSINE ============
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = x => x * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// ============ CATEGORY HELPERS ============
+function catColor(cat) {
+  const c = { 'HC': '#8b00cc', '1': '#cc0000', '2': '#d46200', '3': '#b8960a', '4': '#1b7a24' };
+  return c[cat] || '#888';
+}
+
+function catLabel(cat) {
+  return cat === 'HC' ? 'HC' : 'Cat ' + cat;
+}
+
+function categorize(stats) {
+  const score = stats.length * stats.avgGrad * stats.avgGrad / 10;
+  if (score >= 8) return 'HC';
+  if (score >= 5) return '1';
+  if (score >= 3) return '2';
+  if (score >= 1.5) return '3';
+  if (score >= 0.5) return '4';
+  return null;
+}
+
+// ============ AREA CHECK ============
+function isAreaTooLarge() {
+  const bounds = map.getBounds();
+  const w = haversine(bounds.getSouth(), bounds.getWest(), bounds.getSouth(), bounds.getEast());
+  const h = haversine(bounds.getSouth(), bounds.getWest(), bounds.getNorth(), bounds.getWest());
+  const areaKm2 = (w * h) / 1e6;
+  return areaKm2 > 2500;
+}
+
+// ============ OVERPASS ENDPOINTS (fallback chain) ============
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+];
+
+// ============ FETCH WITH TIMEOUT ============
+async function fetchWithTimeout(url, options, timeoutMs = 45000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timer);
+    return resp;
+  } catch (e) {
+    clearTimeout(timer);
+    throw e;
+  }
+}
+
+// ============ FIND CLIMBS ============
+async function findClimbs() {
+  if (!map || isFetching) return;
+
+  if (isAreaTooLarge()) {
+    showToast('Area too large — zoom in for better results (max ~50×50 km)');
+    return;
+  }
+
+  isFetching = true;
+  document.getElementById('btn-find').disabled = true;
+  setLoading(true, 'Fetching roads from OpenStreetMap...');
+
+  const bounds = map.getBounds();
+  const bbox = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
+  // Exclude residential — too many roads, causes timeouts
+  const query = `
+    [out:json][timeout:60];
+    way["highway"~"^(tertiary|secondary|primary|trunk|unclassified)$"](${bbox});
+    out body;
+    >;
+    out skel qt;
+  `;
+
+  try {
+    // Try Overpass endpoints with fallback
+    let data = null;
+    let lastError = null;
+    for (const endpoint of OVERPASS_ENDPOINTS) {
+      try {
+        console.log('Trying Overpass endpoint:', endpoint);
+        const resp = await fetchWithTimeout(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'data=' + encodeURIComponent(query)
+        }, 50000);
+
+        if (!resp.ok) {
+          lastError = new Error(`HTTP ${resp.status} from ${endpoint}`);
+          console.warn(lastError.message);
+          continue;
+        }
+
+        const text = await resp.text();
+        try {
+          data = JSON.parse(text);
+        } catch (parseErr) {
+          lastError = new Error('Invalid JSON response from ' + endpoint);
+          console.warn(lastError.message, text.substring(0, 200));
+          continue;
+        }
+        break; // success
+      } catch (e) {
+        lastError = e;
+        console.warn('Overpass endpoint failed:', endpoint, e.message);
+        if (e.name === 'AbortError') {
+          showToast('Request timed out, trying backup server...');
+        }
+        continue;
+      }
+    }
+
+    if (!data || !data.elements) {
+      throw lastError || new Error('All Overpass servers failed');
+    }
+
+    // Parse nodes and ways
+    const nodes = {};
+    const ways = [];
+    for (const el of data.elements) {
+      if (el.type === 'node') {
+        nodes[el.id] = { lat: el.lat, lon: el.lon, ele: el.tags?.ele ? parseFloat(el.tags.ele) : null };
+      } else if (el.type === 'way') {
+        ways.push(el);
+      }
+    }
+
+    if (ways.length === 0) {
+      showToast('No roads found in this area. Try moving the map.', 4000);
+      return;
+    }
+
+    showToast(`${ways.length} roads fetched — getting elevation data...`);
+    setLoading(true, `Getting elevation for ${ways.length} roads...`);
+
+    // Collect ALL unique nodes that need elevation
+    const nodesNeedingEle = new Set();
+    for (const way of ways) {
+      for (const nid of way.nodes) {
+        if (nodes[nid] && nodes[nid].ele === null) nodesNeedingEle.add(nid);
+      }
+    }
+
+    // Batch elevation from Open-Meteo API
+    const needEle = [...nodesNeedingEle];
+    let elevationsFetched = 0;
+    let elevationsFailed = 0;
+
+    if (needEle.length > 0) {
+      setLoading(true, `Fetching elevation for ${needEle.length} points...`);
+      const BATCH = 80; // slightly smaller batches for reliability
+      for (let i = 0; i < needEle.length; i += BATCH) {
+        const batch = needEle.slice(i, i + BATCH);
+        const lats = batch.map(id => nodes[id].lat).join(',');
+        const lngs = batch.map(id => nodes[id].lon).join(',');
+        try {
+          const eleResp = await fetchWithTimeout(
+            `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`,
+            {}, 15000
+          );
+          if (eleResp.ok) {
+            const eleData = await eleResp.json();
+            if (eleData.elevation && Array.isArray(eleData.elevation)) {
+              batch.forEach((nid, j) => {
+                if (eleData.elevation[j] != null) {
+                  nodes[nid].ele = eleData.elevation[j];
+                  elevationsFetched++;
+                }
+              });
+            }
+          } else {
+            elevationsFailed += batch.length;
+            console.warn('Elevation API returned', eleResp.status);
+          }
+        } catch (e) {
+          elevationsFailed += batch.length;
+          console.warn('Elevation batch failed:', e.message);
+        }
+        // Update loading progress
+        const pct = Math.round(((i + BATCH) / needEle.length) * 100);
+        setLoading(true, `Elevation: ${Math.min(pct, 100)}% (${elevationsFetched} points)...`);
+        // Rate limit — be respectful
+        if (i + BATCH < needEle.length) await sleep(300);
+      }
+    }
+
+    if (elevationsFetched === 0 && needEle.length > 0) {
+      showToast('Elevation API unavailable — no climb data could be calculated. Try again later.', 5000);
+      return;
+    }
+
+    if (elevationsFailed > 0) {
+      console.log(`Elevation: ${elevationsFetched} OK, ${elevationsFailed} failed`);
+    }
+
+    // Analyze climb segments
+    setLoading(true, 'Analyzing climb segments...');
+    allClimbs = [];
+
+    for (const way of ways) {
+      const coords = way.nodes.map(nid => nodes[nid]).filter(n => n && n.ele !== null);
+      if (coords.length < 3) continue;
+
+      const segments = extractClimbSegments(coords);
+      for (const seg of segments) {
+        const stats = calcClimbStats(seg);
+        if (stats.gain < 20 || stats.avgGrad < 1 || stats.length < 0.2) continue;
+        const cat = categorize(stats);
+        if (!cat) continue;
+        allClimbs.push({
+          id: way.id + '_' + seg[0].lat.toFixed(4),
+          name: way.tags?.name || way.tags?.ref || 'Unnamed road',
+          coords: seg,
+          ...stats,
+          category: cat,
+          highway: way.tags?.highway || '',
+          selected: false
+        });
+      }
+    }
+
+    // Clear previous & draw
+    climbEntries.forEach(e => map.removeLayer(e.layer));
+    climbEntries = [];
+    selectedClimbs = [];
+
+    drawClimbs();
+
+    if (allClimbs.length === 0) {
+      showToast('No significant climbs found in this area. Try a more mountainous region.', 5000);
+    } else {
+      const best = allClimbs.reduce((a, b) => (a.gain > b.gain ? a : b));
+      showToast(`Found ${allClimbs.length} climb${allClimbs.length !== 1 ? 's' : ''}! Biggest: ${best.name} (${best.gain}m gain)`, 5000);
+    }
+
+  } catch (err) {
+    console.error('findClimbs error:', err);
+    const msg = err.name === 'AbortError'
+      ? 'Request timed out — try zooming in to a smaller area.'
+      : `Error: ${err.message}. Try zooming in or retry.`;
+    showToast(msg, 5000);
+  } finally {
+    isFetching = false;
+    document.getElementById('btn-find').disabled = false;
+    setLoading(false);
+  }
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// ============ EXTRACT CLIMB SEGMENTS ============
+function extractClimbSegments(coords) {
+  const segments = [];
+  let seg = [coords[0]];
+  let dropping = 0;
+  const DROP_TOLERANCE = 10;
+
+  for (let i = 1; i < coords.length; i++) {
+    const diff = coords[i].ele - coords[i - 1].ele;
+    if (diff >= 0) {
+      seg.push(coords[i]);
+      dropping = 0;
+    } else {
+      dropping += Math.abs(diff);
+      if (dropping <= DROP_TOLERANCE) {
+        seg.push(coords[i]);
+      } else {
+        if (seg.length >= 3) segments.push([...seg]);
+        seg = [coords[i]];
+        dropping = 0;
+      }
+    }
+  }
+  if (seg.length >= 3) segments.push(seg);
+  return segments;
+}
+
+// ============ CLIMB STATS ============
+function calcClimbStats(coords) {
+  let totalDist = 0, gain = 0, maxGrad = 0;
+
+  for (let i = 1; i < coords.length; i++) {
+    const d = haversine(coords[i - 1].lat, coords[i - 1].lon, coords[i].lat, coords[i].lon);
+    const eleDiff = coords[i].ele - coords[i - 1].ele;
+    totalDist += d;
+    if (eleDiff > 0) gain += eleDiff;
+    if (d > 10) {
+      const g = (eleDiff / d) * 100;
+      if (g > maxGrad) maxGrad = g;
+    }
+  }
+
+  const lengthKm = totalDist / 1000;
+  const avgGrad = totalDist > 0 ? (gain / totalDist) * 100 : 0;
+  return {
+    gain: Math.round(gain),
+    avgGrad: Math.round(avgGrad * 10) / 10,
+    maxGrad: Math.round(Math.min(maxGrad, 45) * 10) / 10,
+    length: Math.round(lengthKm * 100) / 100
+  };
+}
+
+// ============ DRAW CLIMBS ============
+function drawClimbs() {
+  // Clear existing layers
+  climbEntries.forEach(e => map.removeLayer(e.layer));
+  climbEntries = [];
+
+  const filtered = getFilteredClimbs();
+
+  for (const climb of allClimbs) {
+    const isVisible = filtered.includes(climb);
+    const latlngs = climb.coords.map(c => [c.lat, c.lon]);
+    const color = climb.selected ? '#00e5ff' : catColor(climb.category);
+
+    const layer = L.polyline(latlngs, {
+      pane: 'climbsPane',
+      color: color,
+      weight: climb.selected ? 8 : 6,
+      opacity: isVisible ? 1 : 0.15,
+      interactive: true,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+
+    const entry = { layer, data: climb };
+
+    layer.on('click', function (e) {
+      L.DomEvent.stopPropagation(e);
+      handleClimbClick(entry, e.latlng);
+    });
+
+    layer.on('mouseover', function () {
+      if (!entry.data.selected) {
+        this.setStyle({ weight: 8, opacity: 1 });
+      }
+    });
+
+    layer.on('mouseout', function () {
+      if (!entry.data.selected) {
+        const vis = getFilteredClimbs().includes(entry.data);
+        this.setStyle({ weight: 6, opacity: vis ? 1 : 0.15 });
+      }
+    });
+
+    climbEntries.push(entry);
+  }
+
+  updateCounts();
+}
+
+function getFilteredClimbs() {
+  const minGain = parseFloat(document.getElementById('filter-gain').value);
+  const minGrad = parseFloat(document.getElementById('filter-grad').value);
+  const minLen = parseFloat(document.getElementById('filter-len').value);
+  const activeCats = new Set();
+  document.querySelectorAll('.cat-pill input:checked').forEach(cb => {
+    activeCats.add(cb.closest('.cat-pill').dataset.cat);
+  });
+
+  return allClimbs.filter(c =>
+    c.gain >= minGain &&
+    c.avgGrad >= minGrad &&
+    c.length >= minLen &&
+    activeCats.has(c.category)
+  );
+}
+
+// ============ CLICK HANDLER ============
+function handleClimbClick(entry, latlng) {
+  entry.data.selected = !entry.data.selected;
+
+  if (entry.data.selected) {
+    entry.layer.setStyle({ color: '#00e5ff', weight: 8, opacity: 1 });
+    entry.layer.bringToFront();
+    selectedClimbs.push(entry);
+  } else {
+    const color = catColor(entry.data.category);
+    const vis = getFilteredClimbs().includes(entry.data);
+    entry.layer.setStyle({ color: color, weight: 6, opacity: vis ? 1 : 0.15 });
+    selectedClimbs = selectedClimbs.filter(e => e !== entry);
+  }
+
+  // Build popup — matches CurvyRoads style
+  const climb = entry.data;
+  const profile = drawElevationProfile(climb.coords);
+
+  const popupContent = `
+    <div class="popup-name">
+      <span class="popup-badge" style="background:${catColor(climb.category)}">${catLabel(climb.category)}</span>
+      ${escHtml(climb.name)}
+    </div>
+    <div class="popup-stats">
+      <div class="popup-stat-label">Elevation Gain</div><div class="popup-stat-value">${climb.gain}m</div>
+      <div class="popup-stat-label">Length</div><div class="popup-stat-value">${climb.length.toFixed(1)}km</div>
+      <div class="popup-stat-label">Avg Gradient</div><div class="popup-stat-value">${climb.avgGrad}%</div>
+      <div class="popup-stat-label">Max Gradient</div><div class="popup-stat-value">${climb.maxGrad}%</div>
+    </div>
+    <div class="popup-chart">${profile}</div>
+    <div class="popup-action" style="color:${climb.selected ? '#00e5ff' : '#888'}">
+      ${climb.selected ? '&#10003; Selected — click road to deselect' : 'Click road again to select'}
+    </div>
+  `;
+
+  L.popup({ closeButton: true })
+    .setLatLng(latlng)
+    .setContent(popupContent)
+    .openOn(map);
+
+  updateCounts();
+}
+
+function escHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ============ ELEVATION PROFILE (inline SVG) ============
+function drawElevationProfile(coords) {
+  if (coords.length < 2) return '';
+  const W = 240, H = 65, PAD = 4;
+
+  let distances = [0];
+  for (let i = 1; i < coords.length; i++) {
+    distances.push(distances[i - 1] + haversine(coords[i - 1].lat, coords[i - 1].lon, coords[i].lat, coords[i].lon) / 1000);
+  }
+
+  const elevations = coords.map(c => c.ele);
+  const minEle = Math.min(...elevations) - 5;
+  const maxEle = Math.max(...elevations) + 5;
+  const maxDist = distances[distances.length - 1] || 1;
+
+  const sx = d => PAD + (d / maxDist) * (W - 2 * PAD);
+  const sy = e => H - PAD - ((e - minEle) / (maxEle - minEle || 1)) * (H - 2 * PAD);
+
+  let pathD = `M ${sx(0)} ${sy(elevations[0])}`;
+  for (let i = 1; i < coords.length; i++) {
+    pathD += ` L ${sx(distances[i])} ${sy(elevations[i])}`;
+  }
+
+  const fillD = pathD + ` L ${sx(maxDist)} ${H - PAD} L ${sx(0)} ${H - PAD} Z`;
+
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="profGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#e8420c" stop-opacity="0.4"/>
+        <stop offset="100%" stop-color="#e8420c" stop-opacity="0.05"/>
+      </linearGradient>
+    </defs>
+    <path d="${fillD}" fill="url(#profGrad)"/>
+    <path d="${pathD}" fill="none" stroke="#e8420c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="${PAD}" y="11" font-size="8" fill="#999" font-family="system-ui">${Math.round(maxEle)}m</text>
+    <text x="${PAD}" y="${H - PAD - 1}" font-size="8" fill="#999" font-family="system-ui">${Math.round(minEle)}m</text>
+    <text x="${W - PAD}" y="${H - PAD - 1}" font-size="8" fill="#999" font-family="system-ui" text-anchor="end">${maxDist.toFixed(1)}km</text>
+  </svg>`;
+}
+
+// ============ FILTERS ============
+function updateFilters() {
+  document.getElementById('gain-val').textContent = document.getElementById('filter-gain').value + 'm';
+  document.getElementById('grad-val').textContent = parseFloat(document.getElementById('filter-grad').value).toFixed(1) + '%';
+  document.getElementById('len-val').textContent = document.getElementById('filter-len').value + 'km';
+
+  // Update visibility without full redraw
+  const filtered = getFilteredClimbs();
+  climbEntries.forEach(entry => {
+    if (entry.data.selected) {
+      entry.layer.setStyle({ opacity: 1 });
+    } else {
+      const vis = filtered.includes(entry.data);
+      entry.layer.setStyle({ opacity: vis ? 1 : 0.15 });
+    }
+  });
+  updateCounts();
+}
+
+function toggleCat(pill) {
+  const cb = pill.querySelector('input');
+  setTimeout(() => {
+    pill.classList.toggle('off', !cb.checked);
+    updateFilters();
+  }, 0);
+}
+
+// ============ COUNTS ============
+function updateCounts() {
+  const filtered = getFilteredClimbs();
+  document.getElementById('stat-found').textContent = allClimbs.length;
+  document.getElementById('stat-displayed').textContent = filtered.length;
+  document.getElementById('stat-selected').textContent = selectedClimbs.length;
+  document.getElementById('btn-gmaps').disabled = selectedClimbs.length === 0;
+  document.getElementById('btn-amaps').disabled = selectedClimbs.length === 0;
+  document.getElementById('btn-clear').disabled = selectedClimbs.length === 0;
+}
+
+// ============ EXPORT (same waypoint logic as CurvyRoads) ============
+function buildRoutePoints() {
+  if (selectedClimbs.length === 0) return [];
+
+  const roadPairs = selectedClimbs.map(e => {
+    const n = e.data.coords;
+    return {
+      start: { lat: n[0].lat, lon: n[0].lon },
+      end: { lat: n[n.length - 1].lat, lon: n[n.length - 1].lon }
+    };
+  });
+
+  if (roadPairs.length === 1) return [roadPairs[0].start, roadPairs[0].end];
+
+  // Nearest-neighbor ordering
+  const remaining = [...roadPairs];
+  const first = remaining.shift();
+  const ordered = [first];
+
+  while (remaining.length > 0) {
+    const lastExit = ordered[ordered.length - 1]._flipped ? ordered[ordered.length - 1].start : ordered[ordered.length - 1].end;
+    let bestIdx = 0, bestDist = Infinity;
+    remaining.forEach((rp, i) => {
+      const dS = haversine(lastExit.lat, lastExit.lon, rp.start.lat, rp.start.lon);
+      const dE = haversine(lastExit.lat, lastExit.lon, rp.end.lat, rp.end.lon);
+      const d = Math.min(dS, dE);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    });
+    const next = remaining.splice(bestIdx, 1)[0];
+    const exitPt = ordered[ordered.length - 1]._flipped ? ordered[ordered.length - 1].start : ordered[ordered.length - 1].end;
+    const dToStart = haversine(exitPt.lat, exitPt.lon, next.start.lat, next.start.lon);
+    const dToEnd = haversine(exitPt.lat, exitPt.lon, next.end.lat, next.end.lon);
+    next._flipped = dToEnd < dToStart;
+    ordered.push(next);
+  }
+
+  const points = [];
+  ordered.forEach(rp => {
+    if (rp._flipped) { points.push(rp.end, rp.start); }
+    else { points.push(rp.start, rp.end); }
+  });
+  return points;
+}
+
+function exportGoogleMaps() {
+  const pts = buildRoutePoints();
+  if (pts.length === 0) return;
+  if (pts.length > 25) showToast('Too many waypoints — try selecting fewer climbs', 4000);
+  let url = 'https://www.google.com/maps/dir';
+  pts.forEach(p => { url += `/${p.lat},${p.lon}`; });
+  window.open(url, '_blank');
+  showToast(`Opened route with ${pts.length} waypoints in Google Maps`);
+}
+
+function exportAppleMaps() {
+  const pts = buildRoutePoints();
+  if (pts.length === 0) return;
+  const origin = `${pts[0].lat},${pts[0].lon}`;
+  const dest = `${pts[pts.length - 1].lat},${pts[pts.length - 1].lon}`;
+  let url;
+  if (pts.length <= 2) {
+    url = `https://maps.apple.com/?saddr=${origin}&daddr=${dest}&dirflg=d`;
+  } else {
+    const allDaddr = pts.slice(1).map(p => `${p.lat},${p.lon}`).join('+to:');
+    url = `https://maps.apple.com/?saddr=${origin}&daddr=${allDaddr}&dirflg=d`;
+  }
+  window.open(url, '_blank');
+  showToast(`Opened route with ${pts.length} waypoints in Apple Maps`);
+}
+
+// ============ CLEAR SELECTION ============
+function clearSelection() {
+  const filtered = getFilteredClimbs();
+  selectedClimbs.forEach(entry => {
+    entry.data.selected = false;
+    const color = catColor(entry.data.category);
+    const vis = filtered.includes(entry.data);
+    entry.layer.setStyle({ color, weight: 6, opacity: vis ? 1 : 0.15 });
+  });
+  selectedClimbs = [];
+  updateCounts();
+  showToast('Selection cleared');
+}
+
+// ============ PANEL TOGGLE ============
+function togglePanel() {
+  document.getElementById('panel').classList.remove('collapsed');
+}
+
+document.getElementById('close-panel').addEventListener('click', () => {
+  document.getElementById('panel').classList.add('collapsed');
+});
+
+// ============ LOADING ============
+function setLoading(on, text) {
+  if (text) document.getElementById('loading-text').textContent = text;
+  document.getElementById('loading').classList.toggle('active', on);
+}
+
+// ============ TOAST ============
+let toastTimer;
+function showToast(msg, duration) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), duration || 3500);
+}
+</script>
+</body>
+</html>
